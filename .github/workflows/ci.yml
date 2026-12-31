@@ -1,0 +1,24 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: gcc, cxx: g++, sanitize: "" }
+          - { name: clang, cxx: clang++, sanitize: "" }
+          - { name: asan-ubsan, cxx: g++, sanitize: "address,undefined" }
+          - { name: tsan, cxx: clang++, sanitize: "thread" }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DADRCE_SANITIZE="${{ matrix.sanitize }}"
+      - run: cmake --build build -j
+      - run: ctest --test-dir build --output-on-failure
+      - run: ./build/adrce verify --data adversarial --n 100003
