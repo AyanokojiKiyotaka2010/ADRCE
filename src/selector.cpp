@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <limits>
 #include <stdexcept>
@@ -15,6 +16,9 @@ namespace {
 using T = std::int64_t;
 using Clock = std::chrono::steady_clock;
 constexpr const char* kNames[] = {"flat", "zonemap", "rle", "bitpack", "delta", "dict"};
+// Element counts at which throughput is measured: 256 KiB, 2 MiB, 8 MiB and 64 MiB.
+constexpr std::size_t kTiers[] = {std::size_t{1} << 15, std::size_t{1} << 18, std::size_t{1} << 20,
+                                  std::size_t{1} << 23};
 constexpr Op kOps[] = {Op::Sum, Op::Min, Op::Max, Op::CountEqual, Op::CountLess, Op::CountRange};
 
 Encoding encoding_of(Method m) { return kEncodings[static_cast<int>(m) - 1]; }
@@ -63,7 +67,7 @@ Work work(Method m, const BlockStats& b, const Query<T>& q) {
 template <class F>
 double best_ns(F&& f) {
     double best = 1e18;
-    for (int rep = 0; rep < 5; ++rep) {
+    for (int rep = 0; rep < 9; ++rep) {
         std::size_t loops = 0;
         const auto t0 = Clock::now();
         double elapsed = 0;
@@ -128,8 +132,32 @@ double Profile::at(const std::string& k) const {
     return it->second;
 }
 
+namespace {
+
+// Throughput available to a scan whose data occupies `bytes`: linear in log(size)
+// between the calibrated tiers, constant outside them. In cache it is high, in RAM low.
+double bandwidth(const Profile& p, double bytes) {
+    const auto at = [&](std::size_t n) { return p.at("bw." + std::to_string(n * sizeof(T))); };
+    const std::size_t last = std::size(kTiers) - 1;
+    if (bytes <= kTiers[0] * 8.0) return at(kTiers[0]);
+    for (std::size_t i = 1; i <= last; ++i) {
+        const double lo = kTiers[i - 1] * 8.0, hi = kTiers[i] * 8.0;
+        if (bytes <= hi) {
+            const double f = std::log(bytes / lo) / std::log(hi / lo);
+            return at(kTiers[i - 1]) + f * (at(kTiers[i]) - at(kTiers[i - 1]));
+        }
+    }
+    return at(kTiers[last]);
+}
+
+}  // namespace
+
 Profile calibrate(bool quick) {
     Profile p;
+    // Let the CPU reach a steady clock before the first measurement.
+    const auto warm = generate<T>(Distribution::Uniform, std::size_t{1} << 16, 1);
+    for (const auto start = Clock::now(); Clock::now() - start < std::chrono::milliseconds(300);)
+        keep(flat(warm, {Op::Sum}));
     const std::size_t n = std::size_t{1} << 16;  // fits in cache: measures compute cost
     // Small random values: every method must scan every block.
     const auto d = generate<T>(Distribution::SmallRange, n, 7, 10);
@@ -142,6 +170,11 @@ Profile calibrate(bool quick) {
         }
         const Analysis stats = analyze(d, blocks);
         for (Op op : kOps) {
+            // Raw blocks run the same kernel as the flat array whenever they scan.
+            if (m == Method::ZoneMap && op != Op::Min && op != Op::Max) {
+                p.values[key(m, op)] = p.at(key(Method::Flat, op));
+                continue;
+            }
             const Query<T> q{op, op == Op::CountRange ? T{100} : T{512}, T{900}};
             const double t = best_ns([&] { keep(m == Method::Flat ? flat(d, q) : run_encoded(e, q)); });
             double units = 0;
@@ -153,8 +186,12 @@ Profile calibrate(bool quick) {
     const auto headers = encode<T>(d, Encoding::BitPack);
     p.values["header_ns"] = best_ns([&] { keep(run_encoded(headers, {Op::Min})); }) / blocks;
 
-    const auto big = generate<T>(Distribution::Uniform, std::size_t{1} << (quick ? 18 : 23), 3);
-    p.values["bytes_per_ns"] = big.size() * sizeof(T) / best_ns([&] { keep(flat(big, {Op::Sum})); });
+    // The cheapest scan kernel shows the memory limit most clearly.
+    for (std::size_t size : kTiers) {
+        const auto data = generate<T>(Distribution::Uniform, quick ? std::min(size, kTiers[1]) : size, 3);
+        p.values["bw." + std::to_string(size * sizeof(T))] =
+            data.size() * sizeof(T) / best_ns([&] { keep(flat(data, {Op::CountLess, 0})); });
+    }
     return p;
 }
 
@@ -186,7 +223,9 @@ double predict_query_ns(const Profile& p, const Analysis& a, Method m, const Que
     }
     const double scale = static_cast<double>(a.blocks) / static_cast<double>(a.sample.size());
     const double headers = m == Method::Flat ? 0 : a.blocks * p.at("header_ns");
-    return headers + scale * std::max(total.units * p.at(key(m, q.op)), total.bytes / p.at("bytes_per_ns"));
+    const double bytes = total.bytes * scale;
+    const double memory = bytes > 0 ? bytes / bandwidth(p, bytes) : 0;
+    return headers + std::max(scale * total.units * p.at(key(m, q.op)), memory);
 }
 
 double predict_encode_ns(const Profile& p, const Analysis& a, Method m) {

@@ -14,7 +14,7 @@ static Profile unit_profile() {
         for (const char* op : {"sum", "min", "max", "count-eq", "count-lt", "count-range"}) p.values[name + "." + op] = 1;
     }
     p.values["header_ns"] = 5;
-    p.values["bytes_per_ns"] = 10;
+    for (const char* size : {"262144", "2097152", "8388608", "67108864"}) p.values[std::string("bw.") + size] = 10;
     return p;
 }
 
@@ -49,4 +49,16 @@ TEST(Selector, ProfileRoundTripsAndRejectsGaps) {
     std::remove(path.c_str());
     EXPECT_THROW(Profile{}.at("header_ns"), std::runtime_error);
     EXPECT_THROW(analyze({}), std::invalid_argument);
+}
+
+TEST(Selector, MemoryLimitDependsOnWhereTheDataFits) {
+    Profile p = unit_profile();
+    p.values["bw.262144"] = 100;  // cache: compute bound, 1 ns per value
+    p.values["bw.67108864"] = 1;  // RAM: 8 bytes per value take 8 ns
+    const auto time_per_value = [&](std::size_t n) {
+        const auto d = generate<std::int64_t>(Distribution::Uniform, n, 1);
+        return predict_query_ns(p, analyze(d), Method::Flat, {Op::Sum}) / static_cast<double>(n);
+    };
+    EXPECT_NEAR(time_per_value(1 << 14), 1.0, 1e-9);
+    EXPECT_NEAR(time_per_value(1 << 23), 8.0, 1e-9);
 }
