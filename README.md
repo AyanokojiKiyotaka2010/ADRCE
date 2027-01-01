@@ -1,6 +1,7 @@
 # ADRCE: Adaptive Data Representation and Computation Engine
 
-Phase 1 (v0.1.0): raw, uncompressed baseline. No encodings yet.
+Phase 2 (v0.2.0): raw baseline plus block-based RLE, bit-pack, delta and dictionary codecs.
+Queries still run on raw data only; computing on encoded data is Phase 3.
 
 ## Requirements
 Linux, GCC 13+ or recent Clang, CMake 3.20+. SIMD kernels need x86-64 with AVX2.
@@ -17,6 +18,11 @@ GoogleTest is used if installed, otherwise downloaded at configure time.
     ./build/adrce run --csv data.csv --column 1 --header 1 --op count-range --a 10 --b 20
     ./build/adrce verify --type u32 --data adversarial
     ./build/adrce bench --data uniform --out results.csv
+
+    ./build/adrce encode --data sorted --n 1000000 --block 4096
+
+`encode` reports size, one-off encode and decode times and a round-trip check. A ratio below 1
+means the encoding is larger than the raw data. Nothing falls back to raw automatically.
 
 Distributions: repetitive, sorted, lowcard, smallrange, uniform, adversarial.
 

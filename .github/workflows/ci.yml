@@ -22,3 +22,12 @@ jobs:
       - run: cmake --build build -j
       - run: ctest --test-dir build --output-on-failure
       - run: ./build/adrce verify --data adversarial --n 100003
+      - run: ./build/adrce encode --data adversarial --n 100003
+
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_CXX_COMPILER=clang++ -DADRCE_FUZZ=ON -DBUILD_TESTING=OFF
+      - run: cmake --build build -j --target adrce_fuzz
+      - run: ./build/adrce_fuzz -max_total_time=60 -max_len=4096
