@@ -22,7 +22,7 @@ See `docs/MEASUREMENT.md`. Bit-pack and dictionary kernels now use AVX2 unpackin
     ./build/adrce_plan evaluate --profile profile.csv --out evaluation.csv
 
 The model predicts `headers + max(compute time, bytes read / memory bandwidth)` from sampled
-block statistics. An encoding is chosen only if its predicted total (analysis, encoding and all
+block statistics, where bandwidth depends on how much data the scan touches (cache or RAM). An encoding is chosen only if its predicted total (analysis, encoding and all
 queries) beats flat raw by 10%. It covers `i64` and single-threaded kernels. Profiles are
 machine-specific. Raw blocks keep min and max and appear as `zonemap`.
 
