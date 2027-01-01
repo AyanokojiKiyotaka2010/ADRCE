@@ -9,7 +9,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
 
-COLORS = {"raw": "#b8b8b8", "rle": "#f4a261", "bitpack": "#7fc8a9", "delta": "#8ab6f9", "dict": "#d7a9e3"}
+COLORS = {"raw": "#b8b8b8", "zonemap": "#ffe08a", "rle": "#f4a261", "bitpack": "#7fc8a9", "delta": "#8ab6f9", "dict": "#d7a9e3"}
 
 
 def main(source, target):
@@ -38,7 +38,7 @@ def main(source, target):
         ax.set_xticks([i + 0.5 for i in range(len(params))], [str(p) for p in params])
         ax.set_yticks([i + 0.5 for i in range(len(ops))], ops)
         ax.set_title(name)
-    fig.legend(handles=[Patch(color=c, label=k) for k, c in COLORS.items()], loc="upper center", ncol=5)
+    fig.legend(handles=[Patch(color=c, label=k) for k, c in COLORS.items()], loc="upper center", ncol=6)
     fig.tight_layout(rect=(0, 0, 1, 1 - 0.5 / (3 * len(sweeps))))
     fig.savefig(target, dpi=130)
 

@@ -231,8 +231,18 @@ Result run_encoded(const EncodedArray<T>& a, const Query<T>& q) {
     for (const auto& b : a.blocks) {
         Result part;
         if (b.encoding == Encoding::Raw) {
+            // Block minimum and maximum answer or skip whole blocks (a zone map).
             const std::span<const T> d(b.values);
-            part = simd ? run_simd(d, q) : run_scalar(d, q);
+            if (q.op == Op::Min || q.op == Op::Max) {
+                part = {true, q.op == Op::Min ? b.base : b.last};
+            } else if (q.op == Op::Sum) {
+                part = simd ? run_simd(d, q) : run_scalar(d, q);
+            } else {
+                const auto in = interval(q);
+                if (in.empty || in.hi < b.base || in.lo > b.last) part = {true, 0};
+                else if (in.lo <= b.base && in.hi >= b.last) part = {true, b.count};
+                else part = simd ? run_simd(d, q) : run_scalar(d, q);
+            }
         } else if (simd && (b.encoding == Encoding::BitPack || b.encoding == Encoding::Dictionary)) {
             part = packed_simd(b, q);
         } else if (q.op == Op::Sum) {

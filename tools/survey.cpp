@@ -54,8 +54,7 @@ void survey(std::ostream& out, const std::string& sweep, std::uint64_t param, co
     struct Method { std::string name; EncodedArray<T> data; double encode_ns; };
     std::vector<Method> methods;
     for (Encoding e : kEncodings) {
-        if (e == Encoding::Raw) continue;
-        Method m{to_string(e), {}, 0};
+        Method m{e == Encoding::Raw ? "zonemap" : to_string(e), {}, 0};
         std::vector<double> t;
         for (int i = 0; i < 3; ++i) {
             const auto t0 = Clock::now();

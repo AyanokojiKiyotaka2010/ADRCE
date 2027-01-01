@@ -38,8 +38,12 @@ Block<T> encode_block(std::span<const T> d, Encoding e) {
     b.encoding = e;
     b.count = static_cast<std::uint32_t>(d.size());
     switch (e) {
-        case Encoding::Raw:
+        case Encoding::Raw: {
             b.values.assign(d.begin(), d.end());
+            const auto [lo, hi] = std::minmax_element(d.begin(), d.end());
+            b.base = *lo;
+            b.last = *hi;
+        }
             break;
         case Encoding::Rle:
             for (T x : d) {

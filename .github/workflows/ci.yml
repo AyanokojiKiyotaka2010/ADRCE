@@ -24,6 +24,8 @@ jobs:
       - run: ./build/adrce verify --data adversarial --n 100003
       - run: ./build/adrce encode --data adversarial --n 100003
       - run: ./build/adrce_survey --quick 1 --out survey.csv
+      - run: ./build/adrce_plan calibrate --quick 1 --profile profile.csv
+      - run: ./build/adrce_plan evaluate --quick 1 --profile profile.csv
 
   fuzz:
     runs-on: ubuntu-latest
