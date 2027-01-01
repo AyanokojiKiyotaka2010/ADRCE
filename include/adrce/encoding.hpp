@@ -20,7 +20,8 @@ Encoding parse_encoding(const std::string& name);
 //   Raw:        values = the data
 //   Rle:        values = run values, lengths = run lengths
 //   BitPack:    base = block minimum, words = packed (x - base)
-//   Delta:      base = first value, step = smallest delta, words = packed (delta - step)
+//   Delta:      base = first value, step = smallest delta, words = packed (delta - step),
+//               sorted = block is non-decreasing, last = final value
 //   Dictionary: values = sorted distinct values, words = packed codes
 // Differences use arithmetic modulo 2^bits, so reconstruction is exact for any input.
 // A delta may therefore wrap: aggregate kernels must not treat it as a true difference.
@@ -29,14 +30,16 @@ struct Block {
     Encoding encoding = Encoding::Raw;
     std::uint32_t count = 0;
     std::uint8_t width = 0;  // bits per packed item, 0..64
-    T base{}, step{};
+    T base{}, step{}, last{};
+    bool sorted = false;  // Delta only
     std::vector<T> values;
     std::vector<std::uint32_t> lengths;
     std::vector<std::uint64_t> words;
 
     // Logical size: a fixed header (tag, width, count, base, step) plus the payload.
     std::size_t encoded_bytes() const {
-        return 6 + 2 * sizeof(T) + values.size() * sizeof(T) +
+        const std::size_t extra = encoding == Encoding::Delta ? 1 + sizeof(T) : 0;
+        return 6 + 2 * sizeof(T) + extra + values.size() * sizeof(T) +
                lengths.size() * sizeof(std::uint32_t) + words.size() * sizeof(std::uint64_t);
     }
 };

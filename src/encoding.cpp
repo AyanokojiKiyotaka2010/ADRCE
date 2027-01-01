@@ -57,6 +57,8 @@ Block<T> encode_block(std::span<const T> d, Encoding e) {
         }
         case Encoding::Delta: {
             b.base = d[0];
+            b.last = d.back();
+            b.sorted = std::is_sorted(d.begin(), d.end());
             std::vector<S> deltas;
             deltas.reserve(d.size() - 1);
             for (std::size_t i = 1; i < d.size(); ++i)
