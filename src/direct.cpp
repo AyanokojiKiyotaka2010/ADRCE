@@ -108,6 +108,69 @@ void for_each_match(const Block<T>& b, const Interval<T>& in, F&& emit) {
     }
 }
 
+// Bit-pack and dictionary blocks with AVX2: unpack a small stack buffer, then run the
+// SIMD kernels on offsets or codes. The block is never decoded to values.
+template <class F>
+void for_each_chunk(const std::vector<std::uint64_t>& words, std::size_t count, unsigned width, F&& fn) {
+    constexpr std::size_t kChunk = 1024;
+    std::uint64_t buffer[kChunk];
+    for (std::size_t i = 0; i < count; i += kChunk) {
+        const std::size_t n = std::min(kChunk, count - i);
+        detail::unpack_range(words, i, n, width, buffer, true);
+        fn(std::span<const std::uint64_t>(buffer, n));
+    }
+}
+
+template <class T>
+Result packed_simd(const Block<T>& b, const Query<T>& q) {
+    using U = std::make_unsigned_t<T>;
+    const bool dict = b.encoding == Encoding::Dictionary;
+    if (dict && (q.op == Op::Min || q.op == Op::Max))
+        return {true, q.op == Op::Min ? b.values.front() : b.values.back()};
+    if (q.op == Op::Min) return {true, b.base};
+    if (q.op == Op::Sum) {
+        i128 total = 0;
+        if (dict) {
+            std::vector<std::uint32_t> freq(b.values.size(), 0);
+            for_each_chunk(b.words, b.count, b.width, [&](auto chunk) { for (auto c : chunk) ++freq[c]; });
+            for (std::size_t j = 0; j < freq.size(); ++j) total += static_cast<i128>(b.values[j]) * freq[j];
+        } else {
+            total = static_cast<i128>(b.base) * b.count;
+            for_each_chunk(b.words, b.count, b.width, [&](auto chunk) {
+                total += run_simd(chunk, Query<std::uint64_t>{Op::Sum}).value;
+            });
+        }
+        return {true, total};
+    }
+    if (q.op == Op::Max) {
+        Result top;
+        for_each_chunk(b.words, b.count, b.width, [&](auto chunk) {
+            merge(Op::Max, top, run_simd(chunk, Query<std::uint64_t>{Op::Max}));
+        });
+        return {true, static_cast<T>(static_cast<U>(b.base) + static_cast<U>(top.value))};
+    }
+    // Counts: translate the value interval into an interval of offsets or codes.
+    const Interval<T> in = interval(q);
+    Query<std::uint64_t> packed{Op::CountRange};
+    if (in.empty) return {true, 0};
+    if (dict) {
+        const auto first = std::lower_bound(b.values.begin(), b.values.end(), in.lo) - b.values.begin();
+        const auto end = std::upper_bound(b.values.begin(), b.values.end(), in.hi) - b.values.begin();
+        if (first >= end) return {true, 0};
+        if (first == 0 && end == std::ssize(b.values)) return {true, b.count};
+        packed.a = static_cast<std::uint64_t>(first);
+        packed.b = static_cast<std::uint64_t>(end - 1);
+    } else {
+        if (in.hi < b.base) return {true, 0};
+        packed.a = in.lo <= b.base ? 0 : static_cast<U>(static_cast<U>(in.lo) - static_cast<U>(b.base));
+        packed.b = static_cast<U>(static_cast<U>(in.hi) - static_cast<U>(b.base));
+    }
+    Result n{true, 0};
+    for_each_chunk(b.words, b.count, b.width,
+                   [&](auto chunk) { merge(Op::CountRange, n, run_simd(chunk, packed)); });
+    return n;
+}
+
 template <class T>
 Result sum_block(const Block<T>& b) {
     i128 total = 0;
@@ -170,6 +233,8 @@ Result run_encoded(const EncodedArray<T>& a, const Query<T>& q) {
         if (b.encoding == Encoding::Raw) {
             const std::span<const T> d(b.values);
             part = simd ? run_simd(d, q) : run_scalar(d, q);
+        } else if (simd && (b.encoding == Encoding::BitPack || b.encoding == Encoding::Dictionary)) {
+            part = packed_simd(b, q);
         } else if (q.op == Op::Sum) {
             part = sum_block(b);
         } else if (q.op == Op::Min || q.op == Op::Max) {
