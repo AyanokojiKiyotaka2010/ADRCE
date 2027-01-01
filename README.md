@@ -10,6 +10,12 @@ including filter-then-aggregate over selection bitmaps (library API in `adrce/di
 | max | direct | direct | streaming | streaming* | direct |
 | counts | direct | direct | streaming | streaming* | streaming |
 
+## Measuring (Phase 4, v0.4.0)
+    ./build/adrce_survey --out survey.csv
+    python3 tools/plot.py survey.csv failure_map.png
+
+See `docs/MEASUREMENT.md`. Bit-pack and dictionary kernels now use AVX2 unpacking when available.
+
 `direct` does not rebuild individual values. `streaming` reads each packed item in turn, with no
 decode buffer. \* Sorted delta blocks answer min and max directly, and counts directly when the
 block is entirely inside or outside the range. Encoded kernels are single-threaded and, apart

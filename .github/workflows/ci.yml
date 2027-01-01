@@ -23,6 +23,7 @@ jobs:
       - run: ctest --test-dir build --output-on-failure
       - run: ./build/adrce verify --data adversarial --n 100003
       - run: ./build/adrce encode --data adversarial --n 100003
+      - run: ./build/adrce_survey --quick 1 --out survey.csv
 
   fuzz:
     runs-on: ubuntu-latest

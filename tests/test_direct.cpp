@@ -70,3 +70,22 @@ TEST(Direct, RejectsMisuse) {
     EXPECT_THROW(filter<std::int32_t>(a, {Op::Sum}), std::invalid_argument);
     EXPECT_THROW(aggregate<std::int32_t>(a, Bitmap{}, Op::Sum), std::invalid_argument);
 }
+
+// Covers the SIMD unpack path at every width, including buffer ends and chunk edges.
+TYPED_TEST(Direct, MatchesRawAtEveryPackedWidth) {
+    using U = std::make_unsigned_t<TypeParam>;
+    constexpr unsigned bits = sizeof(TypeParam) * 8;
+    for (unsigned w = 1; w <= bits; ++w)
+        for (std::size_t n : {3, 4, 5, 63, 1025}) {
+            auto d = generate<TypeParam>(Distribution::Uniform, n, w + n);
+            for (auto& x : d) x = static_cast<TypeParam>(static_cast<U>(x) >> (bits - w));
+            check(d, 4096);
+        }
+}
+
+TEST(Generator, ParameterControlsTheData) {
+    for (auto x : generate<std::int64_t>(Distribution::SmallRange, 1000, 1, 3)) ASSERT_LT(x, 8);
+    EXPECT_EQ(generate<std::int64_t>(Distribution::Sorted, 100, 1),
+              generate<std::int64_t>(Distribution::Sorted, 100, 1, 4));
+    EXPECT_THROW(generate<std::int64_t>(Distribution::SmallRange, 1, 1, 64), std::invalid_argument);
+}

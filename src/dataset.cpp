@@ -39,23 +39,25 @@ Distribution parse_distribution(const std::string& name) {
 }
 
 template <class T>
-std::vector<T> generate(Distribution d, std::size_t n, std::uint64_t seed) {
+std::vector<T> generate(Distribution d, std::size_t n, std::uint64_t seed, std::uint64_t param) {
+    const auto or_default = [param](std::uint64_t v) { return param ? param : v; };
+    if (d == Distribution::SmallRange && param > 31) throw std::invalid_argument("smallrange bits must be 1..31");
     Rng rng{seed};
     std::vector<T> v(n);
-    T table[16];
+    std::vector<T> table(d == Distribution::LowCardinality ? or_default(16) : 16);
     for (T& x : table) x = static_cast<T>(rng.next());
     std::uint64_t run = 0;
     T current = 0, ascending = 100;
     for (T& x : v) {
         switch (d) {
             case Distribution::Repetitive:
-                if (run == 0) { run = 1 + rng.below(1000); current = static_cast<T>(rng.below(100)); }
+                if (run == 0) { run = 1 + rng.below(or_default(1000)); current = static_cast<T>(rng.below(100)); }
                 --run;
                 x = current;
                 break;
-            case Distribution::Sorted: ascending += static_cast<T>(rng.below(4)); x = ascending; break;
-            case Distribution::LowCardinality: x = table[rng.below(16)]; break;
-            case Distribution::SmallRange: x = static_cast<T>(rng.below(32)); break;
+            case Distribution::Sorted: ascending += static_cast<T>(rng.below(or_default(4))); x = ascending; break;
+            case Distribution::LowCardinality: x = table[rng.below(table.size())]; break;
+            case Distribution::SmallRange: x = static_cast<T>(rng.below(std::uint64_t{1} << or_default(5))); break;
             case Distribution::Uniform: x = static_cast<T>(rng.next()); break;
             case Distribution::Adversarial: {
                 const T edge[] = {std::numeric_limits<T>::min(), std::numeric_limits<T>::max(),
@@ -117,7 +119,7 @@ Descriptor describe(std::span<const T> d) {
 }
 
 #define ADRCE_INSTANTIATE(T)                                                   \
-    template std::vector<T> generate<T>(Distribution, std::size_t, std::uint64_t); \
+    template std::vector<T> generate<T>(Distribution, std::size_t, std::uint64_t, std::uint64_t); \
     template std::vector<T> load_csv<T>(const std::string&, std::size_t, bool);    \
     template Descriptor describe<T>(std::span<const T>);
 ADRCE_INSTANTIATE(std::int32_t)
