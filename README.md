@@ -16,6 +16,16 @@ including filter-then-aggregate over selection bitmaps (library API in `adrce/di
 
 See `docs/MEASUREMENT.md`. Bit-pack and dictionary kernels now use AVX2 unpacking when available.
 
+## Choosing a representation (Phase 5, v0.5.0)
+    ./build/adrce_plan calibrate --profile profile.csv
+    ./build/adrce_plan explain --profile profile.csv --data repetitive --op sum --queries 100
+    ./build/adrce_plan evaluate --profile profile.csv --out evaluation.csv
+
+The model predicts `headers + max(compute time, bytes read / memory bandwidth)` from sampled
+block statistics. An encoding is chosen only if its predicted total (analysis, encoding and all
+queries) beats flat raw by 10%. It covers `i64` and single-threaded kernels. Profiles are
+machine-specific. Raw blocks keep min and max and appear as `zonemap`.
+
 `direct` does not rebuild individual values. `streaming` reads each packed item in turn, with no
 decode buffer. \* Sorted delta blocks answer min and max directly, and counts directly when the
 block is entirely inside or outside the range. Encoded kernels are single-threaded and, apart

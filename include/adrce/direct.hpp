@@ -13,7 +13,7 @@ enum class Access { Direct, Streaming };
 
 const char* to_string(Access a);
 
-// Worst case for a block. Delta min/max is Direct only for sorted blocks.
+// Raw blocks use their min/max to answer or skip. Worst case for a block. Delta min/max is Direct only for sorted blocks.
 // Predicates that cannot match a block may skip it without reading its items.
 Access capability(Encoding e, Op op);
 

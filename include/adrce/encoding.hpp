@@ -17,7 +17,7 @@ const char* to_string(Encoding e);
 Encoding parse_encoding(const std::string& name);
 
 // One independently decodable block. Which fields are used depends on the encoding:
-//   Raw:        values = the data
+//   Raw:        values = the data, base = block minimum, last = block maximum
 //   Rle:        values = run values, lengths = run lengths
 //   BitPack:    base = block minimum, words = packed (x - base)
 //   Delta:      base = first value, step = smallest delta, words = packed (delta - step),
@@ -38,7 +38,8 @@ struct Block {
 
     // Logical size: a fixed header (tag, width, count, base, step) plus the payload.
     std::size_t encoded_bytes() const {
-        const std::size_t extra = encoding == Encoding::Delta ? 1 + sizeof(T) : 0;
+        const std::size_t extra = encoding == Encoding::Delta ? 1 + sizeof(T)
+                                  : encoding == Encoding::Raw ? sizeof(T) : 0;
         return 6 + 2 * sizeof(T) + extra + values.size() * sizeof(T) +
                lengths.size() * sizeof(std::uint32_t) + words.size() * sizeof(std::uint64_t);
     }
