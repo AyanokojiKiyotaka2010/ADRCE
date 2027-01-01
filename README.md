@@ -1,6 +1,19 @@
 # ADRCE: Adaptive Data Representation and Computation Engine
 
-Phase 1 (v0.1.0): raw, uncompressed baseline. No encodings yet.
+Phase 3 (v0.3.0): queries run directly on RLE, bit-pack, delta and dictionary blocks,
+including filter-then-aggregate over selection bitmaps (library API in `adrce/direct.hpp`).
+
+| Operation | Raw | RLE | Bit-pack | Delta | Dictionary |
+|---|---|---|---|---|---|
+| sum | direct | direct | streaming | streaming | streaming |
+| min | direct | direct | direct | streaming* | direct |
+| max | direct | direct | streaming | streaming* | direct |
+| counts | direct | direct | streaming | streaming* | streaming |
+
+`direct` does not rebuild individual values. `streaming` reads each packed item in turn, with no
+decode buffer. \* Sorted delta blocks answer min and max directly, and counts directly when the
+block is entirely inside or outside the range. Encoded kernels are single-threaded and, apart
+from raw blocks, not SIMD, so smaller does not mean faster.
 
 ## Requirements
 Linux, GCC 13+ or recent Clang, CMake 3.20+. SIMD kernels need x86-64 with AVX2.
@@ -17,6 +30,14 @@ GoogleTest is used if installed, otherwise downloaded at configure time.
     ./build/adrce run --csv data.csv --column 1 --header 1 --op count-range --a 10 --b 20
     ./build/adrce verify --type u32 --data adversarial
     ./build/adrce bench --data uniform --out results.csv
+
+    ./build/adrce encode --data sorted --n 1000000 --block 4096
+
+    ./build/adrce run --data sorted --encoding delta --op max
+    ./build/adrce capabilities
+
+`encode` reports size, one-off encode and decode times and a round-trip check. A ratio below 1
+means the encoding is larger than the raw data. Nothing falls back to raw automatically.
 
 Distributions: repetitive, sorted, lowcard, smallrange, uniform, adversarial.
 

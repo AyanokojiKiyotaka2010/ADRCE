@@ -8,6 +8,8 @@
 #include <sstream>
 #include <stdexcept>
 #include "adrce/dataset.hpp"
+#include "adrce/direct.hpp"
+#include "adrce/encoding.hpp"
 #include "adrce/kernels.hpp"
 
 using namespace adrce;
@@ -16,11 +18,13 @@ using Options = std::map<std::string, std::string>;
 namespace {
 
 constexpr Op kOps[] = {Op::Sum, Op::Min, Op::Max, Op::CountEqual, Op::CountLess, Op::CountRange};
-constexpr const char* kUsage = R"(usage: adrce <inspect|run|verify|bench> [--option value]...
+constexpr const char* kUsage = R"(usage: adrce <inspect|run|verify|bench|encode|capabilities> [--option value]...
   data:   --type i32|u32|i64|u64 (i64)  --data <distribution> (uniform)  --n (1000000)  --seed (1)
           or --csv FILE  --column 0  --header 0|1
   run:    --op sum|min|max|count-eq|count-lt|count-range  --a  --b
           --backend scalar|simd|parallel (scalar)  --threads N
+          --encoding raw|rle|bitpack|delta|dict: query the encoded form instead (--block 4096)
+  encode: --encoding all|raw|rle|bitpack|delta|dict (all)  --block 4096
   bench:  --sizes 1000,100000  --reps 11  --max-mad 0.05  --out results.csv
 )";
 
@@ -86,7 +90,44 @@ bool verify(const std::vector<T>& d, ThreadPool& pool) {
                       << ' ' << to_string(got) << '\n';
         }
     }
+    for (Encoding e : kEncodings) {
+        const auto encoded = encode<T>(d, e);
+        for (Op op : kOps) {
+            const auto q = sample_query(op, d);
+            const Result got = run_encoded(encoded, q);
+            const bool same = got == run_scalar<T>(d, q);
+            ok = ok && same;
+            std::cout << (same ? "ok   " : "FAIL ") << to_string(op) << ' ' << to_string(e)
+                      << ' ' << to_string(got) << '\n';
+        }
+    }
     return ok;
+}
+
+// Encodes, decodes and checks the round trip. Times are single runs, not benchmarks.
+template <class T>
+int encode_report(const Options& o, const std::vector<T>& d) {
+    using Ms = std::chrono::duration<double, std::milli>;
+    const std::string which = get(o, "encoding", "all");
+    const auto block = number<std::size_t>(get(o, "block", std::to_string(kDefaultBlock)));
+    std::vector<Encoding> list(std::begin(kEncodings), std::end(kEncodings));
+    if (which != "all") list = {parse_encoding(which)};
+    bool ok = true;
+    std::cout << "encoding,raw_bytes,encoded_bytes,memory_bytes,ratio,encode_ms,decode_ms,roundtrip\n";
+    for (Encoding e : list) {
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto a = encode<T>(d, e, block);
+        const auto t1 = std::chrono::steady_clock::now();
+        const auto back = decode(a);
+        const auto t2 = std::chrono::steady_clock::now();
+        const bool same = back == d;
+        ok = ok && same;
+        const std::size_t raw = d.size() * sizeof(T), enc = a.encoded_bytes();
+        std::cout << to_string(e) << ',' << raw << ',' << enc << ',' << a.memory_bytes() << ','
+                  << (enc ? static_cast<double>(raw) / static_cast<double>(enc) : 0.0) << ','
+                  << Ms(t1 - t0).count() << ',' << Ms(t2 - t1).count() << ',' << (same ? "ok" : "FAIL") << '\n';
+    }
+    return ok ? 0 : 2;
 }
 
 double median(std::vector<double> v) {
@@ -164,10 +205,16 @@ int command(const std::string& cmd, const Options& o) {
                   << "\nsorted " << (x.sorted ? "yes" : "no") << "\nchecksum " << x.checksum << '\n';
         return 0;
     }
+    if (cmd == "encode") return encode_report<T>(o, d);
     if (cmd == "verify") return verify(d, pool) ? 0 : 2;
     if (cmd == "run") {
         const Query<T> q{parse_op(get(o, "op", "sum")), number<T>(get(o, "a", "0")), number<T>(get(o, "b", "0"))};
-        const Result r = run<T>(d, q, parse_backend(get(o, "backend", "scalar")), pool);
+        if (o.count("encoding") && o.count("backend"))
+            throw std::invalid_argument("use --encoding or --backend, not both");
+        const Result r = o.count("encoding")
+            ? run_encoded(encode<T>(d, parse_encoding(o.at("encoding")),
+                                    number<std::size_t>(get(o, "block", std::to_string(kDefaultBlock)))), q)
+            : run<T>(d, q, parse_backend(get(o, "backend", "scalar")), pool);
         std::cout << to_string(r) << '\n';
         if (q.op == Op::Sum && !narrow<T>(r.value))
             std::cerr << "note: exact sum does not fit the element type\n";
@@ -182,7 +229,7 @@ int main(int argc, char** argv) {
     if (argc < 2) { std::cerr << kUsage; return 1; }
     try {
         const std::vector<std::string> known = {"type", "data", "n", "seed", "csv", "column", "header",
-            "op", "a", "b", "backend", "threads", "sizes", "reps", "max-mad", "out"};
+            "op", "a", "b", "backend", "threads", "sizes", "reps", "max-mad", "out", "encoding", "block"};
         Options o;
         for (int i = 2; i < argc; i += 2) {
             const std::string key = argv[i];
@@ -190,6 +237,17 @@ int main(int argc, char** argv) {
                 std::find(known.begin(), known.end(), key.substr(2)) == known.end())
                 throw std::invalid_argument("bad option: " + key);
             o[key.substr(2)] = argv[i + 1];
+        }
+        if (std::string(argv[1]) == "capabilities") {
+            std::cout << "op";
+            for (Encoding e : kEncodings) std::cout << ',' << to_string(e);
+            std::cout << '\n';
+            for (Op op : kOps) {
+                std::cout << to_string(op);
+                for (Encoding e : kEncodings) std::cout << ',' << to_string(capability(e, op));
+                std::cout << '\n';
+            }
+            return 0;
         }
         const std::string type = get(o, "type", "i64");
         if (type == "i32") return command<std::int32_t>(argv[1], o);
